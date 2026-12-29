@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeViva</title>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f6fb;--sheet:#fff;--ink:#17233f;--rule:#c9d3e8;--mark:#b42335;--green:#1d7a46;--yellow:#8a6100}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101728;--sheet:#19223a;--ink:#e8edf8;--rule:#354263;--mark:#ff8793;--green:#6fd29b;--yellow:#e9c060}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif}
+main{max-width:760px;margin:auto;padding:24px 16px}
+h1{font-size:2.4rem;margin:0;border-bottom:3px double var(--mark)}
+textarea,input,button{font:inherit;color:inherit;background:var(--sheet);border:1px solid var(--rule);border-radius:4px;padding:8px 12px}
+textarea{width:100%;box-sizing:border-box}
+#code,pre{font:14px/1.5 ui-monospace,Consolas,monospace}
+button{cursor:pointer;border-color:var(--ink);font-weight:700}
+button:disabled{opacity:.5;cursor:wait}
+pre{background:var(--sheet);padding:12px;overflow:auto;border-left:3px solid var(--mark)}
+pre span{display:block;white-space:pre}
+pre .hit{background:color-mix(in srgb,var(--mark) 18%,transparent)}
+.green{color:var(--green)}.yellow{color:var(--yellow)}.red,#status{color:var(--mark)}
+</style>
+</head>
+<body>
+<main>
+<h1>CodeViva</h1>
+<p>Can you defend your own code? Add a file and answer three viva questions.</p>
+<p><input type="file" id="file" aria-label="Choose a code file"> <input id="name" placeholder="File name" aria-label="File name"></p>
+<textarea id="code" rows="10" placeholder="Paste your code here. Remove passwords and API keys first." aria-label="Your code"></textarea>
+<p><button id="start">Start viva</button></p>
+<p id="status" role="status"></p>
+<section id="exam" hidden>
+  <h2 id="question"></h2>
+  <pre id="view"></pre>
+  <textarea id="answer" rows="4" placeholder="Explain in your own words" aria-label="Your answer"></textarea>
+  <p><button id="check">Check my answer</button> <button id="next" hidden>Next question</button></p>
+  <div id="feedback"></div>
+</section>
+<h2>Understanding map</h2>
+<ul id="map"><li>Finish a viva to see the file here.</li></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let code, fileName, questions, index, total;
+const map = new Map();
+
+async function examine(body, button) {
+  button.disabled = true;
+  $("status").textContent = "Examiner is thinking…";
+  try {
+    const res = await fetch("/api/examine", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    $("status").textContent = "";
+    return data;
+  } catch (err) {
+    $("status").textContent = err.message || "Could not connect. Try again.";
+    return null;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function show() {
+  const q = questions[index];
+  $("question").textContent = `Question ${index + 1} of ${questions.length}: ${q.question}`;
+  $("view").replaceChildren(...code.split("\n").map((line, i) => {
+    const row = document.createElement("span");
+    row.textContent = `${i + 1}  ${line}`;
+    if (i + 1 === q.line) row.className = "hit";
+    return row;
+  }));
+  $("answer").value = "";
+  $("feedback").replaceChildren();
+  $("check").hidden = false;
+  $("next").hidden = true;
+}
+
+$("file").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $("name").value = f.name;
+  $("code").value = await f.text();
+};
+
+$("start").onclick = async () => {
+  code = $("code").value.replace(/\r/g, "");
+  fileName = $("name").value.trim() || "Pasted code";
+  if (!code.trim()) return $("status").textContent = "Paste some code first.";
+  $("exam").hidden = true;
+  const data = await examine({action:"ask", code}, $("start"));
+  if (!data?.questions?.length) return;
+  questions = data.questions; index = 0; total = 0;
+  $("exam").hidden = false;
+  show();
+};
+
+$("check").onclick = async () => {
+  const answer = $("answer").value.trim();
+  if (!answer) return $("status").textContent = "Write an answer first.";
+  const r = await examine({action:"grade", code, question:questions[index].question, answer}, $("check"));
+  if (!r) return;
+  const score = Math.min(2, Math.max(0, Number(r.score) || 0));
+  total += score;
+  const rows = [["Score", `${score} / 2`], ["You got right", r.right], ["You missed", r.missed], ["Explanation", r.explanation], ["Revisit", r.revisit]];
+  $("feedback").replaceChildren(...rows.map(([label, text]) => {
+    const p = document.createElement("p"), b = document.createElement("b");
+    b.textContent = label + ": ";
+    p.append(b, text || "Nothing");
+    return p;
+  }));
+  $("check").hidden = true;
+  if (index < questions.length - 1) return $("next").hidden = false;
+  const pct = total / (questions.length * 2);
+  map.set(fileName, pct >= 0.8 ? ["green", "Understood"] : pct >= 0.4 ? ["yellow", "Some gaps"] : ["red", "Needs work"]);
+  $("map").replaceChildren(...[...map].map(([name, [colour, label]]) => {
+    const li = document.createElement("li");
+    li.className = colour;
+    li.textContent = `${name}: ${label}`;
+    return li;
+  }));
+};
+
+$("next").onclick = () => { index++; show(); };
+</script>
+</body>
+</html>
